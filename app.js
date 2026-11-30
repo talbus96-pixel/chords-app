@@ -207,6 +207,53 @@ window.mergeLibraries = function (cloud, local, base) {
         if (!out[l]) { out[l] = JSON.parse(JSON.stringify(local[l])); return; }
         visit(local[l], out[l]);
     });
+
+    // העברה לתיקייה אחרת וסדר חדש שנעשו במכשיר הזה (לעומת base) נשמרים
+    if (base) {
+        const K = (l, n) => n.id === "root" ? l + ":root" : n.id;
+        const parents = (libsObj) => {
+            const m = new Map();
+            LANGS.forEach(l => {
+                const walk = (n) => (n.children || []).forEach(c => { m.set(c.id, K(l, n)); walk(c); });
+                if (libsObj && libsObj[l]) walk(libsObj[l]);
+            });
+            return m;
+        };
+        const folders = (libsObj) => {
+            const m = new Map();
+            LANGS.forEach(l => {
+                const walk = (n) => { m.set(K(l, n), n); (n.children || []).forEach(walk); };
+                if (libsObj && libsObj[l]) walk(libsObj[l]);
+            });
+            return m;
+        };
+        const baseParent = parents(base), localParent = parents(local);
+        const outFolders = folders(out), baseFolders = folders(base), localFolders = folders(local);
+        const holds = (node, id) => node.id === id || (node.children || []).some(c => holds(c, id));
+        const outParentOf = (id) => { for (const f of outFolders.values()) if ((f.children || []).some(c => c.id === id)) return f; return null; };
+        localParent.forEach((pid, id) => {
+            if (!baseParent.has(id) || baseParent.get(id) === pid) return;
+            const node = outIdx.get(id), dest = outFolders.get(pid), from = outParentOf(id);
+            if (!node || !dest || !from || from === dest || holds(node, dest.id)) return;
+            from.children = from.children.filter(c => c.id !== id);
+            dest.children.push(node);
+        });
+        localFolders.forEach((lf, fid) => {
+            const of = outFolders.get(fid), bf = baseFolders.get(fid);
+            if (!of || !bf || lf.type !== "folder") return;
+            const inOut = new Set(of.children.map(c => c.id));
+            const localOrder = lf.children.map(c => c.id).filter(id => inOut.has(id));
+            const inLocal = new Set(localOrder);
+            const baseOrder = bf.children.map(c => c.id).filter(id => inLocal.has(id));
+            if (same(localOrder, baseOrder)) return;
+            const byId = new Map(of.children.map(c => [c.id, c]));
+            const slots = [];
+            of.children.forEach((c, i) => { if (inLocal.has(c.id)) slots.push(i); });
+            const next = of.children.slice();
+            slots.forEach((slot, i) => { next[slot] = byId.get(localOrder[i]); });
+            of.children = next;
+        });
+    }
     return out;
 };
 
@@ -256,6 +303,15 @@ PRESET_COLORS.forEach(color => {
 closePaletteBtn.onclick = () => colorModal.classList.add("hidden");
 
 // רינדור עץ התיקיות
+let sortMode = false;
+function setSortMode(on) {
+    sortMode = !!on;
+    const bar = document.getElementById("sortBar");
+    if (bar) bar.classList.toggle("hidden", !sortMode);
+    sidebarArea.classList.toggle("sort-mode", sortMode);
+    renderLibrary();
+}
+
 function renderLibrary() {
     libraryContainer.innerHTML = "";
     const rootElement = createTreeElement(myLibrary);
@@ -272,7 +328,7 @@ function createTreeElement(node) {
     
     const itemDiv = document.createElement("div");
     itemDiv.className = "tree-item";
-    itemDiv.draggable = node.id !== "root";
+    itemDiv.draggable = node.id !== "root" && !sortMode;
 
     // עיצוב דינמי של צבע התיקייה והרקע שמאחורי הכותרת
     if (node.type === "folder" && node.id !== "root") {
@@ -327,6 +383,16 @@ function createTreeElement(node) {
     // צד ימין: סמן חץ + אייקון + שם
     const leftControls = document.createElement("div");
     leftControls.className = "item-left-controls";
+
+    if (sortMode && node.id !== "root") {
+        const handle = document.createElement("span");
+        handle.className = "sort-handle";
+        handle.innerText = "☰";
+        handle.title = "גרור כדי לשנות מקום";
+        handle.addEventListener("pointerdown", (e) => startSortDrag(e, node, li, itemDiv));
+        handle.addEventListener("click", (e) => e.stopPropagation());
+        leftControls.appendChild(handle);
+    }
 
     if (node.type === "folder" && node.id !== "root") {
         const arrow = document.createElement("span");
@@ -419,7 +485,7 @@ function createTreeElement(node) {
                 node.isExpanded = !node.isExpanded;
                 saveLocalOnly();
             }
-        } else {
+        } else if (!sortMode) {
             openLibrarySong(node);
         }
     });
@@ -466,6 +532,7 @@ function openContextMenu(x, y, node) {
         contextMenuList.innerHTML = `
             <li onclick="createFolder('root')">➕ תיקייה חדשה</li>
             <li onclick="sortFolder('root')">🔤 סדר לפי א-ב</li>
+            <li onclick="setSortMode(true)">✋ סידור (גרירה)</li>
         `;
     } else if (node.type === "folder") {
         contextMenuList.innerHTML = `
@@ -473,6 +540,7 @@ function openContextMenu(x, y, node) {
             <li onclick="renameItem('${node.id}')">✏️ שנה שם</li>
             <li onclick="openColorModal('${node.id}')">🎨 בחר צבע</li>
             <li onclick="sortFolder('${node.id}')">🔤 סדר לפי א-ב</li>
+            <li onclick="setSortMode(true)">✋ סידור (גרירה)</li>
             <li onclick="openMoveModal('${node.id}')">📂 העבר לתיקייה...</li>
             <li onclick="moveItem('${node.id}', 'root')">📤 העבר לתיקייה הראשית</li>
             <li onclick="moveToOtherLibrary('${node.id}')">🔁 ${otherLibLabel}</li>
@@ -551,6 +619,88 @@ function reorderBefore(draggedId, targetId) {
         targetInfo.parent.children.splice(targetIndex, 0, draggedInfo.node);
         saveLibrary();
     }
+}
+
+// מיקום פריט ליד פריט אחר או בתוך תיקייה. pos: "before" | "after" | "inside"
+function placeItem(draggedId, targetId, pos) {
+    if (draggedId === targetId) return false;
+    const d = findParentAndNode(myLibrary, draggedId);
+    const t = findParentAndNode(myLibrary, targetId);
+    if (!d || !t || !d.parent) return false;
+    // אסור להכניס תיקייה לתוך עצמה או לתוך מה שבתוכה
+    if (d.node.type === "folder" && findParentAndNode(d.node, targetId)) return false;
+    let destParent = pos === "inside" ? t.node : t.parent;
+    if (!destParent || destParent.type !== "folder") return false;
+    d.parent.children = d.parent.children.filter(c => c.id !== draggedId);
+    if (pos === "inside") {
+        destParent.children.push(d.node);
+        destParent.isExpanded = true;
+    } else {
+        let idx = destParent.children.findIndex(c => c.id === targetId);
+        if (pos === "after") idx++;
+        destParent.children.splice(idx, 0, d.node);
+    }
+    saveLibrary();
+    return true;
+}
+
+// גרירה במצב סידור (עובד באצבע ובעכבר): תופסים את הידית ☰ ומזיזים
+function startSortDrag(e, node, li, itemDiv) {
+    e.preventDefault();
+    e.stopPropagation();
+    const handle = e.currentTarget;
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+    const ghost = document.createElement("div");
+    ghost.className = "sort-ghost";
+    ghost.innerText = node.name || node.title || "";
+    document.body.appendChild(ghost);
+    itemDiv.classList.add("sort-dragging");
+    let target = null; // { id, pos, el }
+    const clear = () => {
+        libraryContainer.querySelectorAll(".drop-before,.drop-after,.drop-inside")
+            .forEach(el => el.classList.remove("drop-before", "drop-after", "drop-inside"));
+    };
+    const move = (ev) => {
+        ghost.style.left = (ev.clientX + 12) + "px";
+        ghost.style.top = (ev.clientY - 14) + "px";
+        // גלילה אוטומטית של הסרגל כשהאצבע ליד הקצה
+        const r = sidebarArea.getBoundingClientRect();
+        if (ev.clientY < r.top + 50) sidebarArea.scrollTop -= 12;
+        else if (ev.clientY > r.bottom - 50) sidebarArea.scrollTop += 12;
+        clear();
+        target = null;
+        const el = document.elementFromPoint(ev.clientX, ev.clientY);
+        const row = el && el.closest ? el.closest(".tree-item") : null;
+        if (!row || !libraryContainer.contains(row)) return;
+        const tli = row.parentElement;
+        const tid = tli.dataset.id;
+        if (li.contains(tli)) return; // לא על עצמו או על מה שבתוכו
+        const rect = row.getBoundingClientRect();
+        const y = (ev.clientY - rect.top) / rect.height;
+        const info = findParentAndNode(myLibrary, tid);
+        if (!info) return;
+        let pos;
+        if (tid === "root") pos = "inside";
+        else if (info.node.type === "folder") pos = y < 0.28 ? "before" : (y > 0.72 && !info.node.isExpanded ? "after" : "inside");
+        else pos = y < 0.5 ? "before" : "after";
+        target = { id: tid, pos };
+        row.classList.add("drop-" + pos);
+    };
+    const finish = (ev, cancel) => {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        handle.removeEventListener("pointercancel", cancelUp);
+        ghost.remove();
+        clear();
+        itemDiv.classList.remove("sort-dragging");
+        if (!cancel && target) placeItem(node.id, target.id, target.pos);
+    };
+    const up = (ev) => finish(ev, false);
+    const cancelUp = (ev) => finish(ev, true);
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", cancelUp);
+    move(e);
 }
 
 function duplicateSong(songId) {

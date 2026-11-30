@@ -207,3 +207,8 @@ Removed at the owner's request: set lists. Not wanted: chord diagrams. Postponed
 Fixed (Oct 2026): in Hebrew (RTL) songs a chord ending in "#" at the end of a chord line showed
 as "#F". `songHtml` now puts an invisible LRM (U+200E) right after the last chord of each chord
 line; only lines ending in "#" (or another neutral char) change.
+
+Added Nov 30 2026 (owner approved): reorder mode "✋ סידור (גרירה)" in the root/folder ⋮ menu (`setSortMode`, bar `#sortBar`
+with "סיום"). Each row gets a ☰ handle (pointer events, works with finger); `startSortDrag` + `placeItem(id, targetId,
+"before"|"after"|"inside")`: top/bottom edge of a row = before/after (reorder, also across folders), middle of a folder = inside.
+`mergeLibraries` keeps moves and new order made on the device (compared with base). The old desktop HTML5 drag is off in sort mode.
