@@ -307,8 +307,13 @@ closePaletteBtn.onclick = () => colorModal.classList.add("hidden");
 
 // רינדור עץ התיקיות
 let sortMode = false;
-function setSortMode(on) {
+let favSort = false; // מצב סידור של המועדפים (ואז מוצגת רק תיקיית המועדפים)
+function setSortMode(on, fav) {
     sortMode = !!on;
+    favSort = sortMode && !!fav;
+    const hint = document.getElementById("sortHint");
+    if (hint) hint.innerText = favSort ? "✋ גרור את ☰ כדי לקבוע את סדר המועדפים"
+        : "✋ גרור את ☰ כדי לשנות מקום. שחרר על שורה = לפניה/אחריה, באמצע תיקייה = לתוכה";
     const bar = document.getElementById("sortBar");
     if (bar) bar.classList.toggle("hidden", !sortMode);
     sidebarArea.classList.toggle("sort-mode", sortMode);
@@ -316,9 +321,11 @@ function setSortMode(on) {
 }
 
 function renderLibrary() {
+    if (favSort && !favoriteSongs().length) { setSortMode(false); return; }
     libraryContainer.innerHTML = "";
     const favElement = createFavoritesElement();
     if (favElement) libraryContainer.appendChild(favElement);
+    if (favSort) return;
     const rootElement = createTreeElement(myLibrary);
     rootElement.classList.add("tree-root");
     libraryContainer.appendChild(rootElement);
@@ -326,15 +333,39 @@ function renderLibrary() {
 }
 
 // ===== מועדפים =====
-// תיקיית "מועדפים" לא נשמרת בספרייה: היא נבנית בכל ציור מהשירים שמסומנים fav (בספרייה הפעילה).
-// מוצגת רק כשיש מועדפים, ולא במצב סידור
+// תיקיית "מועדפים" לא נשמרת בספרייה: היא נבנית בכל ציור מהשירים שמסומנים fav, משתי הספריות יחד.
+// fav = מספר שקובע את הסדר: הגבוה למעלה. שיר חדש מקבל את השעה הנוכחית, ולכן נכנס ראשון.
+// true = סומן בגרסה הראשונה (בלי סדר): אחרי כל השאר, לפי הסדר בספרייה
+function favOrder(node) { return typeof node.fav === "number" ? node.fav : 0; }
+function favoriteSongs() {
+    const favs = [];
+    const walk = n => { if (n.type === "file") { if (n.fav) favs.push(n); } else (n.children || []).forEach(walk); };
+    walk(libs.he);
+    walk(libs.en);
+    return favs.sort((a, b) => favOrder(b) - favOrder(a));
+}
+function newFavOrder() { return Math.max(Date.now(), ...favoriteSongs().map(n => favOrder(n) + 1)); }
+
+// סדר שנקבע בגרירה: משנה רק את הסדר במועדפים, השיר נשאר בתיקייה שלו
+function placeFavorite(draggedId, targetId, pos) {
+    const list = favoriteSongs();
+    const node = list.find(n => n.id === draggedId);
+    if (!node || draggedId === targetId) return;
+    const next = list.filter(n => n !== node);
+    const i = next.findIndex(n => n.id === targetId);
+    if (i < 0) return;
+    next.splice(pos === "after" ? i + 1 : i, 0, node);
+    if (next.every((n, k) => n === list[k])) return;
+    const top = newFavOrder();
+    next.forEach((n, k) => { n.fav = top - k; });
+    saveLibrary();
+}
+
 function isFavOpen() { try { return localStorage.getItem("favOpen") !== "0"; } catch (e) { return true; } }
 
 function createFavoritesElement() {
-    if (sortMode) return null;
-    const favs = [];
-    const walk = n => { if (n.type === "file") { if (n.fav) favs.push(n); } else (n.children || []).forEach(walk); };
-    walk(myLibrary);
+    if (sortMode && !favSort) return null;
+    const favs = favoriteSongs();
     if (!favs.length) return null;
 
     const row = (icon, text, arrow) => {
@@ -358,22 +389,7 @@ function createFavoritesElement() {
         return div;
     };
 
-    const open = isFavOpen();
-    const li = document.createElement("li");
-    li.className = "fav-folder" + (open ? " is-open" : "");
-    const head = row("⭐", "מועדפים", open ? "▼" : "▶");
-    head.addEventListener("click", () => {
-        try { localStorage.setItem("favOpen", open ? "0" : "1"); } catch (e) {}
-        renderLibrary();
-    });
-    li.appendChild(head);
-
-    const ul = document.createElement("ul");
-    ul.className = "tree-list";
-    favs.forEach(node => {
-        const item = document.createElement("li");
-        const div = row("🎵", node.title || "", "");
-        div.addEventListener("click", () => openLibrarySong(node));
+    const addMenu = (div, node) => {
         const bar = document.createElement("div");
         bar.className = "item-actions-bar";
         const dots = document.createElement("button");
@@ -387,6 +403,37 @@ function createFavoritesElement() {
         };
         bar.appendChild(dots);
         div.appendChild(bar);
+    };
+
+    const open = favSort || isFavOpen();
+    const li = document.createElement("li");
+    li.className = "fav-folder" + (open ? " is-open" : "");
+    const head = row("⭐", "מועדפים", open ? "▼" : "▶");
+    if (!favSort) addMenu(head, { id: "favorites", type: "favorites" });
+    head.addEventListener("click", () => {
+        if (favSort) return;
+        try { localStorage.setItem("favOpen", open ? "0" : "1"); } catch (e) {}
+        renderLibrary();
+    });
+    li.appendChild(head);
+
+    const ul = document.createElement("ul");
+    ul.className = "tree-list";
+    favs.forEach(node => {
+        const item = document.createElement("li");
+        const div = row("🎵", node.title || "", "");
+        if (favSort) {
+            item.dataset.id = node.id;
+            const handle = document.createElement("span");
+            handle.className = "sort-handle";
+            handle.innerText = "☰";
+            handle.title = "גרור כדי לשנות מקום";
+            handle.addEventListener("pointerdown", (e) => startSortDrag(e, node, item, div));
+            div.firstChild.prepend(handle);
+        } else {
+            div.addEventListener("click", () => openLibrarySong(node));
+            addMenu(div, node);
+        }
         item.appendChild(div);
         ul.appendChild(item);
     });
@@ -397,7 +444,7 @@ function createFavoritesElement() {
 function toggleFavorite(id) {
     const node = findLibNode(id);
     if (!node) return;
-    if (node.fav) delete node.fav; else node.fav = true;
+    if (node.fav) delete node.fav; else node.fav = newFavOrder();
     saveLibrary();
     if (!isReadOnlyOffline()) showToast(node.fav ? "⭐ נוסף למועדפים" : "הוסר מהמועדפים");
 }
@@ -662,9 +709,11 @@ window.addEventListener("click", () => contextMenu.classList.add("hidden"));
 // תפריט קליק ימני
 function openContextMenu(x, y, node) {
     contextMenuList.innerHTML = "";
-    const otherLibLabel = activeLang === "he" ? "העבר לספרייה האנגלית" : "העבר לספרייה העברית";
+    const otherLibLabel = langOf(node.id) === "he" ? "העבר לספרייה האנגלית" : "העבר לספרייה העברית";
 
-    if (node.id === "root") {
+    if (node.type === "favorites") {
+        contextMenuList.innerHTML = `<li onclick="setSortMode(true, true)">✋ סידור (גרירה)</li>`;
+    } else if (node.id === "root") {
         contextMenuList.innerHTML = `
             <li onclick="createFolder('root')">➕ תיקייה חדשה</li>
             <li onclick="newSong('root')">🎵 הוסף שיר ידנית</li>
@@ -731,15 +780,22 @@ function findParentAndNode(current, targetId, parent = null) {
     return null;
 }
 
+// הספרייה שבה נמצא הפריט. לא תמיד הפעילה: במועדפים יש שירים משתי הספריות
+function langOf(id) {
+    const other = activeLang === "he" ? "en" : "he";
+    return id !== "root" && !findParentAndNode(myLibrary, id) && findParentAndNode(libs[other], id) ? other : activeLang;
+}
+
 function moveItem(itemId, newParentId) {
-    const itemInfo = findParentAndNode(myLibrary, itemId);
-    const newParentInfo = findParentAndNode(myLibrary, newParentId);
+    const lib = libs[langOf(itemId)];
+    const itemInfo = findParentAndNode(lib, itemId);
+    const newParentInfo = findParentAndNode(lib, newParentId);
     
     if (itemInfo && newParentInfo && newParentInfo.node.type === "folder") {
         let temp = newParentInfo.node;
         while(temp) {
             if (temp.id === itemId) return;
-            const tempInfo = findParentAndNode(myLibrary, temp.id);
+            const tempInfo = findParentAndNode(lib, temp.id);
             temp = tempInfo ? tempInfo.parent : null;
         }
         itemInfo.parent.children = itemInfo.parent.children.filter(c => c.id !== itemId);
@@ -817,6 +873,12 @@ function startSortDrag(e, node, li, itemDiv) {
         if (li.contains(tli)) return; // לא על עצמו או על מה שבתוכו
         const rect = row.getBoundingClientRect();
         const y = (ev.clientY - rect.top) / rect.height;
+        if (favSort) {
+            if (!tid) return; // כותרת המועדפים
+            target = { id: tid, pos: y < 0.5 ? "before" : "after" };
+            row.classList.add("drop-" + target.pos);
+            return;
+        }
         const info = findParentAndNode(myLibrary, tid);
         if (!info) return;
         let pos;
@@ -833,7 +895,7 @@ function startSortDrag(e, node, li, itemDiv) {
         ghost.remove();
         clear();
         itemDiv.classList.remove("sort-dragging");
-        if (!cancel && target) placeItem(node.id, target.id, target.pos);
+        if (!cancel && target) (favSort ? placeFavorite : placeItem)(node.id, target.id, target.pos);
     };
     const up = (ev) => finish(ev, false);
     const cancelUp = (ev) => finish(ev, true);
@@ -844,7 +906,7 @@ function startSortDrag(e, node, li, itemDiv) {
 }
 
 function duplicateSong(songId) {
-    const info = findParentAndNode(myLibrary, songId);
+    const info = findParentAndNode(libs[langOf(songId)], songId);
     if (info && info.node.type === "file") {
         const copy = JSON.parse(JSON.stringify(info.node));
         copy.id = "song_" + Date.now();
@@ -903,7 +965,7 @@ function createFolder(parentId) {
 }
 
 function renameItem(id) {
-    const info = findParentAndNode(myLibrary, id);
+    const info = findParentAndNode(libs[langOf(id)], id);
     if (info) {
         const newName = prompt("הכנס שם חדש:", info.node.name || info.node.title);
         if (newName) {
@@ -915,7 +977,8 @@ function renameItem(id) {
 }
 
 function deleteItem(id) {
-    const target = findParentAndNode(myLibrary, id);
+    const lang = langOf(id);
+    const target = findParentAndNode(libs[lang], id);
     if (!target) return;
     const n = target.node;
     const inside = n.type === "folder" ? countSongs(n) : 0;
@@ -923,9 +986,9 @@ function deleteItem(id) {
         ? `למחוק את התיקייה "${n.name}"` + (inside === 1 ? " ואת השיר שבתוכה?" : inside ? ` ואת ${inside} השירים שבתוכה?` : "?")
         : `למחוק את השיר "${n.title}"?`;
     if (confirm(msg)) {
-        const info = findParentAndNode(myLibrary, id);
+        const info = findParentAndNode(libs[lang], id);
         if (info) {
-            const undo = { node: info.node, lang: activeLang, parentId: info.parent.id,
+            const undo = { node: info.node, lang, parentId: info.parent.id,
                 index: info.parent.children.findIndex(c => c.id === id), key: window.libraryStorageKey };
             info.parent.children = info.parent.children.filter(c => c.id !== id);
             saveLibrary();
@@ -1426,9 +1489,10 @@ libEnBtn.addEventListener("click", () => switchLibrary("en", true));
 
 // העברת פריט (שיר או תיקייה) לספרייה השנייה
 function moveToOtherLibrary(id) {
-    const info = findParentAndNode(myLibrary, id);
+    const lang = langOf(id);
+    const info = findParentAndNode(libs[lang], id);
     if (!info || !info.parent) return;
-    const otherLang = activeLang === "he" ? "en" : "he";
+    const otherLang = lang === "he" ? "en" : "he";
     info.parent.children = info.parent.children.filter(c => c.id !== id);
     libs[otherLang].children.push(info.node);
     if (currentSongData && currentSongData.id === id) {
@@ -1460,9 +1524,10 @@ function openFolderPicker(title, lib, opts, onPick) {
 }
 
 function openMoveModal(itemId) {
-    const info = findParentAndNode(myLibrary, itemId);
+    const lib = libs[langOf(itemId)];
+    const info = findParentAndNode(lib, itemId);
     if (!info) return;
-    openFolderPicker("העבר לתיקייה", myLibrary, { excludeId: itemId, currentId: info.parent && info.parent.id },
+    openFolderPicker("העבר לתיקייה", lib, { excludeId: itemId, currentId: info.parent && info.parent.id },
         folder => moveItem(itemId, folder.id));
 }
 document.getElementById("closeMoveBtn").onclick = () => moveModal.classList.add("hidden");

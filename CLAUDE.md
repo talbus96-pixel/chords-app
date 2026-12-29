@@ -227,5 +227,9 @@ Added Dec 29 2026 (owner approved):
 - Undo delete: `#undoToast` for 8 s after a delete (`confirm()` is still asked), restores to the same folder and place.
 - Manual song: "➕ שיר חדש" in the sidebar, "🎵 הוסף שיר ידנית" in the root/folder ⋮ menu (`newSong`), same `#editModal`
   as editing (`newSongFolderId` not null = new song). From the sidebar the library is chosen by the song's language + folder picker.
-- Favorites: `fav: true` on the song (synced), toggled in the song's ⋮ menu; "⭐ מועדפים" at the top of the tree is virtual
-  (`createFavoritesElement`, never saved as a folder), shown only when the active library has favorites and not in sort mode.
+- Favorites: `fav` on the song (synced), toggled in the song's ⋮ menu; "⭐ מועדפים" at the top of the tree is virtual
+  (`createFavoritesElement`, never saved as a folder) and shows the favorites of BOTH libraries, whichever is active. `fav` = order
+  number, highest on top (owner chose: newest first, `newFavOrder()` = now); `true` = marked in the first version, shown last.
+  Own order: ⋮ on "מועדפים" => "✋ סידור (גרירה)" (`setSortMode(true, true)`, `favSort`, `placeFavorite`; only the
+  favorites are shown then, songs stay in their folders). Never sorted א-ב. Since a favorite may be from the inactive library,
+  item actions find the library with `langOf(id)`, not `myLibrary`.
