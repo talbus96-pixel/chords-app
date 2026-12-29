@@ -390,3 +390,16 @@ html body.night { background-image: none; }
 .tree-item.drop-after { box-shadow: 0 3px 0 0 #2563eb; }
 .tree-item.drop-inside { outline: 2px dashed #2563eb; outline-offset: -2px; }
 .sidebar.sort-mode .tree-item { cursor: default; }
+
+/* ==================================================== */
+/* שיר חדש, שירים אחרונים, ביטול מחיקה */
+.sidebar-actions { display: flex; gap: 6px; }
+.sidebar-actions button { width: auto; flex: 1; padding-inline: 6px; }
+#moveModal { z-index: 2100; } /* מעל חלון השיר החדש */
+.recent-songs { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.recent-title { font-size: 13px; font-weight: bold; color: var(--muted); }
+.recent-songs .result-item { padding: 11px 12px; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo-toast { display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); }
+.undo-toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo-toast button { flex-shrink: 0; padding: 6px 12px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.5); background: transparent; color: #fff; font-size: 14px; font-weight: bold; cursor: pointer; }
+.undo-toast:not(.hidden) ~ .toast { bottom: 84px; }

@@ -85,6 +85,7 @@
             </div>
             <div class="sidebar-actions">
                 <button id="addFolderBtnRoot">➕ תיקייה חדשה</button>
+                <button id="addSongBtn">➕ שיר חדש</button>
             </div>
             <div class="lib-search">
                 <input type="search" id="libSearchInput" placeholder="🔍 חפש בספרייה (שם או מילים)...">
@@ -140,6 +141,7 @@
                 </div>
                 <div id="searchResults" class="search-results hidden"></div>
                 
+                <div id="recentSongs" class="recent-songs hidden"></div>
                 <div id="songDisplayWrapper">
                     <div id="songDisplay">
                         חפש שיר, או בחר שיר מהספרייה
@@ -194,9 +196,9 @@
     <!-- מודאל עריכת שיר -->
     <div id="editModal" class="modal-overlay hidden">
         <div class="color-palette-card edit-card">
-            <h3>עריכת שיר</h3>
+            <h3 id="editHeading">עריכת שיר</h3>
             <input type="text" id="editTitleInput" dir="auto" placeholder="שם השיר">
-            <div class="edit-hint">הטקסט המקורי (לפני שינוי טון). שורת אקורדים = שורה שיש בה רק אקורדים.</div>
+            <div class="edit-hint" id="editHint">הטקסט המקורי (לפני שינוי טון). שורת אקורדים = שורה שיש בה רק אקורדים.</div>
             <textarea id="editContentInput" dir="auto" spellcheck="false"></textarea>
             <div class="modal-btns">
                 <button id="editSaveBtn" class="primary">💾 שמור</button>
@@ -241,6 +243,11 @@
         </div>
     </div>
 
+    <!-- אחרי מחיקה: "נמחק · בטל" לכמה שניות -->
+    <div id="undoToast" class="toast undo-toast hidden">
+        <span id="undoText"></span>
+        <button id="undoBtn">↩️ בטל</button>
+    </div>
     <div id="toast" class="toast hidden"></div>
 
     <script type="module" src="firebase-sync.js"></script>

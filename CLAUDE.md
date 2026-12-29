@@ -95,11 +95,12 @@ localStorage (per origin):
 - `cloudBase_<uid>` — last library known to be in the cloud (base for 3-way merge).
 - `songFontSize`, `activeLibLang`, `scrollLevel` (1-12; old `scrollSpeed` ignored), `colorChords` / `nightMode` ("1"/"0"), `shironTheme`,
   `guitarTuning` ("standard" / "halfdown" = the guitar tuned a semitone down; device only, never synced).
+- `recentSongs_<libraryStorageKey>` (song ids, newest first, max 15; per user, device only), `favOpen` ("1"/"0").
 - `lastBackupAt` (ms, set when "גיבוי לקובץ" succeeds), `backupCountFrom` (ms, first open of the version
   with the reminder on this device), `backupRemindedAt` (ms) — backup reminder, device only.
 
 Firestore: `users_libraries/<uid>` with `libraryData` (he), `libraryDataEn` (en),
-`lastUpdated`. `mergeLibraries` FIELDS include `transpose`. (A `setLists` field existed briefly in
+`lastUpdated`. `mergeLibraries` FIELDS include `transpose` and `fav`. (A `setLists` field existed briefly in
 Oct 2026; set lists were removed and the next write drops it.) Rules: read/write only if `request.auth.uid == userId`.
 
 ## 4. Cloud sync rules (do not break)
@@ -212,3 +213,19 @@ Added Nov 30 2026 (owner approved): reorder mode "✋ סידור (גרירה)" i
 with "סיום"). Each row gets a ☰ handle (pointer events, works with finger); `startSortDrag` + `placeItem(id, targetId,
 "before"|"after"|"inside")`: top/bottom edge of a row = before/after (reorder, also across folders), middle of a folder = inside.
 `mergeLibraries` keeps moves and new order made on the device (compared with base). The old desktop HTML5 drag is off in sort mode.
+
+Added Dec 29 2026 (owner approved):
+- Phone back button: every open thing (song/search view, drawer, sort mode, settings panel, modals, context menu) is a
+  layer in `NAV_LAYERS` (bottom to top) with one browser-history entry each (`history.state.shironDepth`). `syncNav` keeps
+  the history equal to the number of open layers (MutationObserver on the class of the layers + `leaveHome` / `goHome`);
+  `popstate` closes the top layer. **A new modal/panel must be added to `NAV_LAYERS`.** With nothing open, back leaves the
+  app. Chrome skips history entries pushed without a user tap, so never
+  open (or re-open) a layer from back itself. Unsaved editor text is kept as a draft on every input (`editDrafts_<libraryStorageKey>`,
+  device only; cleared by save / cancel) and comes back the next time the same editor is opened.
+- Home screen = `homeShown`; `goHome()` / `leaveHome()`. `viewSeq` makes late search answers get ignored.
+  "שירים אחרונים" (`#recentSongs`, up to 5) is shown only there.
+- Undo delete: `#undoToast` for 8 s after a delete (`confirm()` is still asked), restores to the same folder and place.
+- Manual song: "➕ שיר חדש" in the sidebar, "🎵 הוסף שיר ידנית" in the root/folder ⋮ menu (`newSong`), same `#editModal`
+  as editing (`newSongFolderId` not null = new song). From the sidebar the library is chosen by the song's language + folder picker.
+- Favorites: `fav: true` on the song (synced), toggled in the song's ⋮ menu; "⭐ מועדפים" at the top of the tree is virtual
+  (`createFavoritesElement`, never saved as a folder), shown only when the active library has favorites and not in sort mode.

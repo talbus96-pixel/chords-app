@@ -2,6 +2,9 @@ const scale = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 let currentSongData = null;
 let currentLibNodeId = null; // מזהה השיר שמוצג, אם נפתח מהספרייה (ולא מחיפוש)
 let activeFolderForColor = null;
+const HOME_TEXT = "חפש שיר, או בחר שיר מהספרייה";
+let homeShown = true; // מסך הפתיחה (בלי שיר, בלי חיפוש) מוצג עכשיו
+let viewSeq = 0;      // עולה בכל מעבר מסך, כדי שתשובת חיפוש שאיחרה לא תחליף את מה שנפתח בינתיים
 
 // 30 צבעים לתיקיות, מסודרים לפי גוון (כוללים את 10 הצבעים המקוריים, שתיקיות קיימות משתמשות בהם)
 const DEFAULT_FOLDER_COLOR = "#1f6b3a";
@@ -172,7 +175,7 @@ window.mergeLibraries = function (cloud, local, base) {
         return m;
     };
     const baseIdx = index(base), localIdx = index(local), outIdx = index(out);
-    const FIELDS = ["title", "name", "content", "color", "source", "transpose"];
+    const FIELDS = ["title", "name", "content", "color", "source", "transpose", "fav"];
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
     // נמחק במכשיר הזה: היה בבסיס, לא קיים במכשיר
@@ -314,9 +317,142 @@ function setSortMode(on) {
 
 function renderLibrary() {
     libraryContainer.innerHTML = "";
+    const favElement = createFavoritesElement();
+    if (favElement) libraryContainer.appendChild(favElement);
     const rootElement = createTreeElement(myLibrary);
     rootElement.classList.add("tree-root");
     libraryContainer.appendChild(rootElement);
+    renderRecentSongs();
+}
+
+// ===== מועדפים =====
+// תיקיית "מועדפים" לא נשמרת בספרייה: היא נבנית בכל ציור מהשירים שמסומנים fav (בספרייה הפעילה).
+// מוצגת רק כשיש מועדפים, ולא במצב סידור
+function isFavOpen() { try { return localStorage.getItem("favOpen") !== "0"; } catch (e) { return true; } }
+
+function createFavoritesElement() {
+    if (sortMode) return null;
+    const favs = [];
+    const walk = n => { if (n.type === "file") { if (n.fav) favs.push(n); } else (n.children || []).forEach(walk); };
+    walk(myLibrary);
+    if (!favs.length) return null;
+
+    const row = (icon, text, arrow) => {
+        const div = document.createElement("div");
+        div.className = "tree-item";
+        const left = document.createElement("div");
+        left.className = "item-left-controls";
+        const side = document.createElement("span");
+        side.className = arrow ? "toggle-arrow" : "toggle-placeholder";
+        side.innerText = arrow;
+        const title = document.createElement("div");
+        title.className = "item-title";
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "item-icon";
+        iconSpan.innerText = icon;
+        const textSpan = document.createElement("span");
+        textSpan.innerText = text;
+        title.append(iconSpan, textSpan);
+        left.append(side, title);
+        div.appendChild(left);
+        return div;
+    };
+
+    const open = isFavOpen();
+    const li = document.createElement("li");
+    li.className = "fav-folder" + (open ? " is-open" : "");
+    const head = row("⭐", "מועדפים", open ? "▼" : "▶");
+    head.addEventListener("click", () => {
+        try { localStorage.setItem("favOpen", open ? "0" : "1"); } catch (e) {}
+        renderLibrary();
+    });
+    li.appendChild(head);
+
+    const ul = document.createElement("ul");
+    ul.className = "tree-list";
+    favs.forEach(node => {
+        const item = document.createElement("li");
+        const div = row("🎵", node.title || "", "");
+        div.addEventListener("click", () => openLibrarySong(node));
+        const bar = document.createElement("div");
+        bar.className = "item-actions-bar";
+        const dots = document.createElement("button");
+        dots.className = "action-icon-btn menu-dots-btn";
+        dots.innerText = "⋮";
+        dots.title = "תפריט";
+        dots.onclick = (e) => {
+            e.stopPropagation();
+            const r = dots.getBoundingClientRect();
+            openContextMenu(r.left, r.bottom, node);
+        };
+        bar.appendChild(dots);
+        div.appendChild(bar);
+        item.appendChild(div);
+        ul.appendChild(item);
+    });
+    li.appendChild(ul);
+    return li;
+}
+
+function toggleFavorite(id) {
+    const node = findLibNode(id);
+    if (!node) return;
+    if (node.fav) delete node.fav; else node.fav = true;
+    saveLibrary();
+    if (!isReadOnlyOffline()) showToast(node.fav ? "⭐ נוסף למועדפים" : "הוסר מהמועדפים");
+}
+
+// ===== שירים אחרונים (מסך הפתיחה) =====
+// מזהי השירים שנפתחו, מהחדש לישן. נשמר במכשיר בלבד, בנפרד לכל משתמש.
+// שומרים קצת יותר ממה שמציגים, כדי שהרשימה תישאר מלאה גם אחרי מחיקת שיר
+const RECENT_SHOW = 5, RECENT_KEEP = 15;
+function recentKey() { return "recentSongs_" + window.libraryStorageKey; }
+function readRecent() {
+    try { const a = JSON.parse(localStorage.getItem(recentKey())); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+function addRecentSong(id) {
+    try { localStorage.setItem(recentKey(), JSON.stringify([id, ...readRecent().filter(x => x !== id)].slice(0, RECENT_KEEP))); } catch (e) {}
+}
+function renderRecentSongs() {
+    const box = document.getElementById("recentSongs");
+    if (!box) return;
+    box.innerHTML = "";
+    const songs = homeShown ? readRecent().map(findLibNode).filter(n => n && n.type === "file").slice(0, RECENT_SHOW) : [];
+    box.classList.toggle("hidden", !songs.length);
+    if (!songs.length) return;
+    const title = document.createElement("div");
+    title.className = "recent-title";
+    title.innerText = "שירים אחרונים";
+    box.appendChild(title);
+    songs.forEach(node => {
+        const b = document.createElement("button");
+        b.className = "result-item";
+        b.dir = "auto";
+        b.innerText = "🎵 " + (node.title || "");
+        b.onclick = () => openLibrarySong(node);
+        box.appendChild(b);
+    });
+}
+
+// ===== מעבר בין מסך הפתיחה לשיר / חיפוש =====
+function leaveHome() {
+    homeShown = false;
+    renderRecentSongs();
+    scheduleNavSync();
+    return ++viewSeq;
+}
+function goHome() {
+    viewSeq++;
+    homeShown = true;
+    clearSongView();
+    searchResultsList = [];
+    renderSearchResults();
+    songDisplay.innerText = HOME_TEXT;
+    songDisplay.style.direction = "rtl";
+    songDisplay.style.textAlign = "right";
+    renderRecentSongs();
+    scrollSongToTop();
+    scheduleNavSync();
 }
 
 function createTreeElement(node) {
@@ -531,12 +667,14 @@ function openContextMenu(x, y, node) {
     if (node.id === "root") {
         contextMenuList.innerHTML = `
             <li onclick="createFolder('root')">➕ תיקייה חדשה</li>
+            <li onclick="newSong('root')">🎵 הוסף שיר ידנית</li>
             <li onclick="sortFolder('root')">🔤 סדר לפי א-ב</li>
             <li onclick="setSortMode(true)">✋ סידור (גרירה)</li>
         `;
     } else if (node.type === "folder") {
         contextMenuList.innerHTML = `
             <li onclick="createFolder('${node.id}')">➕ תת-תיקייה חדשה</li>
+            <li onclick="newSong('${node.id}')">🎵 הוסף שיר ידנית</li>
             <li onclick="renameItem('${node.id}')">✏️ שנה שם</li>
             <li onclick="openColorModal('${node.id}')">🎨 בחר צבע</li>
             <li onclick="sortFolder('${node.id}')">🔤 סדר לפי א-ב</li>
@@ -549,6 +687,7 @@ function openContextMenu(x, y, node) {
         `;
     } else {
         contextMenuList.innerHTML = `
+            <li onclick="toggleFavorite('${node.id}')">${node.fav ? "☆ הסר מהמועדפים" : "⭐ הוסף למועדפים"}</li>
             <li onclick="renameItem('${node.id}')">✏️ שנה שם שיר</li>
             <li onclick="duplicateSong('${node.id}')">📋 שכפל שיר</li>
             <li onclick="shareSong('${node.id}')">💬 שתף שיר</li>
@@ -562,8 +701,9 @@ function openContextMenu(x, y, node) {
     }
 
     contextMenu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - 200))}px`;
-    contextMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - 280))}px`;
     contextMenu.classList.remove("hidden");
+    // לפי הגובה האמיתי של התפריט, כדי שהשורה האחרונה לא תצא מהמסך
+    contextMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - contextMenu.offsetHeight - 4))}px`;
 }
 
 function openColorModal(folderId) {
@@ -708,6 +848,7 @@ function duplicateSong(songId) {
     if (info && info.node.type === "file") {
         const copy = JSON.parse(JSON.stringify(info.node));
         copy.id = "song_" + Date.now();
+        delete copy.fav;
         copy.title = (copy.title || copy.name) + " (עותק)";
         info.parent.children.push(copy);
         saveLibrary();
@@ -784,22 +925,47 @@ function deleteItem(id) {
     if (confirm(msg)) {
         const info = findParentAndNode(myLibrary, id);
         if (info) {
+            const undo = { node: info.node, lang: activeLang, parentId: info.parent.id,
+                index: info.parent.children.findIndex(c => c.id === id), key: window.libraryStorageKey };
             info.parent.children = info.parent.children.filter(c => c.id !== id);
             saveLibrary();
             // השיר שמוצג נמחק (בעצמו או בתוך תיקייה שנמחקה)
-            if (currentLibNodeId && !findLibNode(currentLibNodeId)) {
-                currentSongData = null;
-                currentLibNodeId = null;
-                updateSaveChangesBtn();
-                stopAutoScroll();
-                updateWakeLock();
-                updateSongTools();
-                songDisplay.innerText = "חפש שיר, או בחר שיר מהספרייה";
-                sourceInfo.classList.add("hidden");
-            }
+            if (currentLibNodeId && !findLibNode(currentLibNodeId)) goHome();
+            showUndo(undo);
         }
     }
 }
+
+// ===== ביטול מחיקה: כמה שניות אחרי המחיקה אפשר להחזיר את מה שנמחק =====
+const UNDO_MS = 8000;
+let undoData = null, undoTimer = null;
+function hideUndo() {
+    clearTimeout(undoTimer);
+    undoData = null;
+    document.getElementById("undoToast")?.classList.add("hidden");
+}
+function showUndo(data) {
+    const box = document.getElementById("undoToast");
+    if (!box) return;
+    clearTimeout(undoTimer);
+    undoData = data;
+    document.getElementById("undoText").innerText = "נמחק: " + (data.node.name || data.node.title || "");
+    box.classList.remove("hidden");
+    undoTimer = setTimeout(hideUndo, UNDO_MS);
+}
+function undoDelete() {
+    const u = undoData;
+    hideUndo();
+    // בינתיים הוחלף חשבון: לא מכניסים שיר של חשבון אחד לספרייה של אחר
+    if (!u || u.key !== window.libraryStorageKey || findLibNode(u.node.id)) return;
+    // התיקייה נמצאת מחדש לפי המזהה (הספרייה אולי התעדכנה מהענן בינתיים). אם נעלמה - לראשית
+    const info = findParentAndNode(libs[u.lang], u.parentId);
+    const parent = info && info.node.type === "folder" ? info.node : libs[u.lang];
+    parent.children.splice(Math.min(u.index, parent.children.length), 0, u.node);
+    saveLibrary();
+    if (!isReadOnlyOffline()) showToast("↩️ המחיקה בוטלה");
+}
+document.getElementById("undoBtn")?.addEventListener("click", undoDelete);
 
 addFolderBtnRoot.addEventListener("click", () => createFolder("root"));
 
@@ -823,6 +989,7 @@ async function performSearch() {
     const searchTerm = searchInput.value.trim();
     if (!searchTerm) return;
 
+    const seq = leaveHome();
     songDisplay.innerText = "⏳ מחפש את השיר... (אם השרת היה רדום זה יכול לקחת עד דקה)";
     clearSongView();
     searchResultsList = [];
@@ -831,11 +998,13 @@ async function performSearch() {
     try {
         const res = await fetch(`${SCRAPER_URL}/scrape?q=${encodeURIComponent(searchTerm)}`);
         const data = await res.json();
+        if (seq !== viewSeq) return; // בינתיים נפתח משהו אחר
         if (!res.ok) throw new Error(data.error);
         showSearchedSong(data, searchTerm);
         searchResultsList = Array.isArray(data.results) ? data.results : [];
         renderSearchResults(data.url);
     } catch (err) {
+        if (seq !== viewSeq) return;
         songDisplay.innerText = `❌ לא הצלחתי למצוא את השיר: ${err.message}\n\nנסה שוב בעוד רגע, או נסה לנסח את החיפוש אחרת (למשל: שם שיר + שם אמן).`;
     }
 }
@@ -898,6 +1067,7 @@ function renderSearchResults(currentUrl) {
 
 async function pickSearchResult(r) {
     if (r.url === searchResultsEl.dataset.current) { searchResultsOpen = false; renderSearchResults(); return; }
+    const seq = leaveHome();
     clearSongView();
     searchResultsOpen = false;
     renderSearchResults();
@@ -905,10 +1075,12 @@ async function pickSearchResult(r) {
     try {
         const res = await fetch(`${SCRAPER_URL}/song?url=${encodeURIComponent(r.url)}`);
         const data = await res.json();
+        if (seq !== viewSeq) return; // בינתיים נפתח משהו אחר
         if (!res.ok) throw new Error(data.error);
         showSearchedSong({ ...data, title: data.title || r.title }, r.title);
         renderSearchResults(r.url);
     } catch (err) {
+        if (seq !== viewSeq) return;
         songDisplay.innerText = `❌ לא הצלחתי לטעון את השיר: ${err.message}\n\nנסה שוב, או בחר תוצאה אחרת.`;
     }
 }
@@ -930,6 +1102,8 @@ saveBtn.addEventListener("click", () => {
         folder => saveSearchedSong(song, lang, folder.id));
 });
 
+function newSongId() { return "song_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7); }
+
 function saveSearchedSong(song, lang, folderId) {
     if (savingSearchedSong || currentSongData !== song) return;
     savingSearchedSong = true;
@@ -937,7 +1111,9 @@ function saveSearchedSong(song, lang, folderId) {
     const info = folderId !== "root" && findParentAndNode(libs[lang], folderId);
     const folder = info && info.node.type === "folder" ? info.node : libs[lang];
     // מזהה חדש וייחודי בכל שמירה (אחרת שני עותקים עם אותו מזהה נמחקים יחד)
-    folder.children.push({ ...song, id: "song_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7) });
+    const id = newSongId();
+    folder.children.push({ ...song, id });
+    addRecentSong(id);
     if (folder.id !== "root") folder.isExpanded = true;
     saveLibrary();
     if (lang !== activeLang) switchLibrary(lang, true);
@@ -994,6 +1170,8 @@ function updateSourceInfo() {
 
 // פתיחת שיר מהספרייה (מהעץ, מהחיפוש בספרייה או מרשימת הופעה)
 function openLibrarySong(node) {
+    addRecentSong(node.id);
+    leaveHome();
     currentSongData = { ...node, transpose: node.transpose || 0 };
     currentLibNodeId = node.id;
     searchResultsList = [];
@@ -1351,7 +1529,7 @@ function updateOfflineBanner() {
     const icon = document.getElementById("accountOfflineIcon");
     if (icon) icon.classList.toggle("hidden", b.classList.contains("hidden"));
 }
-window.onAccountChange = () => { updateOfflineBanner(); updateSourceInfo(); };
+window.onAccountChange = () => { hideUndo(); updateOfflineBanner(); updateSourceInfo(); };
 window.activeOfflineCopyEmail = function () { const c = activeCopy(); return c ? c.email : null; };
 
 function activateCopyData(copy) {
@@ -1688,24 +1866,116 @@ const editContentInput = document.getElementById("editContentInput");
 
 // נפתח מהתפריט ⋮ של שיר בספרייה
 let editingId = null;
+let newSongFolderId = null; // לא null = החלון פתוח להוספת שיר חדש (לתיקייה הזאת)
+let editInitial = "";       // מה שהיה בחלון כשנפתח (הגרסה השמורה, לא הטיוטה)
+
+// טיוטה: כל מה שמוקלד בחלון נשמר מיד במכשיר, עד "שמור" או "ביטול". יציאה בטעות ("חזור", סגירת האפליקציה)
+// לא מוחקת טקסט: בפתיחה הבאה של אותו חלון הוא חוזר. לא שואלים confirm ב"חזור", כי כרום מתעלם מרשומות
+// היסטוריה שנוספו בלי נגיעה בדף, ואז "חזור" שני היה יוצא מהאפליקציה
+function draftsKey() { return "editDrafts_" + window.libraryStorageKey; }
+function readDrafts() {
+    try { const d = JSON.parse(localStorage.getItem(draftsKey())); return d && typeof d === "object" ? d : {}; } catch (e) { return {}; }
+}
+function setDraft(draft) {
+    const all = readDrafts(), id = editingId || "new";
+    if (draft) all[id] = draft; else if (all[id]) delete all[id]; else return;
+    try { localStorage.setItem(draftsKey(), JSON.stringify(all)); } catch (e) {}
+}
+function onEditorInput() {
+    updateEditorDir();
+    setDraft(editorText() === editInitial ? null : { title: editTitleInput.value, content: editorContent(), initial: editInitial });
+}
+
+function openEditor(heading, hint, title, content) {
+    stopAutoScroll();
+    closeMobileDrawer();
+    const h = document.getElementById("editHeading"), t = document.getElementById("editHint");
+    if (h) h.innerText = heading;
+    if (t) t.innerText = hint;
+    editTitleInput.value = title;
+    editContentInput.value = content;
+    editInitial = editorText();
+    const draft = readDrafts()[editingId || "new"];
+    if (draft && draft.initial === editInitial) {
+        editTitleInput.value = draft.title;
+        editContentInput.value = draft.content;
+        showToast("↩️ הוחזר הטקסט שלא שמרת");
+    } else if (draft) setDraft(null); // השיר השתנה מאז (למשל ממכשיר אחר): הטיוטה כבר לא מתאימה
+    updateEditorDir();
+    markSharps();
+    editModal.classList.remove("hidden");
+}
+function editorContent() { return editContentInput.value.replace(/#\u200E/g, "#"); }
+function editorText() { return editTitleInput.value + "\n" + editorContent(); }
+// הכיוון כמו במסך השיר, כדי שהרווחים ימקמו את האקורדים מעל אותן מילים
+function updateEditorDir() {
+    const t = editContentInput.value;
+    editContentInput.dir = /[\u0590-\u05FF]/.test(t) || !t.trim() ? "rtl" : "ltr";
+}
+// "#" בסוף שורת אקורדים מוצג הפוך בכיוון עברי: מוסיפים אחריו סימן כיוון בלתי נראה (editorContent מוריד אותו).
+// רק בפתיחה וביציאה מהתיבה, כדי לא להפריע לסמן ולמקלדת בזמן ההקלדה
+function markSharps() {
+    const t = editorContent().split("\n").map(l => isChordLine(l) ? l.replace(/#(\s*)$/, "#\u200E$1") : l).join("\n");
+    if (t !== editContentInput.value) editContentInput.value = t;
+}
+editTitleInput.addEventListener("input", onEditorInput);
+editContentInput.addEventListener("input", onEditorInput);
+editContentInput.addEventListener("blur", markSharps);
+
+// הוספת שיר ידנית. folderId = "root" -> הספרייה לפי שפת השיר, ובוחרים תיקייה בשמירה
+function newSong(folderId) {
+    editingId = null;
+    newSongFolderId = folderId;
+    openEditor("שיר חדש", "כתוב או הדבק את השיר. שורת אקורדים = שורה שיש בה רק אקורדים, מעל שורת המילים.", "", "");
+}
+document.getElementById("addSongBtn")?.addEventListener("click", () => newSong("root"));
+
+function saveNewSong() {
+    const title = editTitleInput.value.trim();
+    const content = editorContent().replace(/\s+$/, "");
+    if (!title) { showToast("כתוב שם לשיר"); editTitleInput.focus(); return; }
+    if (!content) { showToast("כתוב או הדבק את מילות השיר"); editContentInput.focus(); return; }
+    const song = { id: newSongId(), type: "file", title, source: "הוספה ידנית", content, transpose: 0 };
+    const finish = (lang, folderId) => {
+        const info = findParentAndNode(libs[lang], folderId);
+        const folder = info && info.node.type === "folder" ? info.node : libs[lang];
+        folder.children.push(song);
+        folder.isExpanded = true;
+        editModal.classList.add("hidden");
+        setDraft(null);
+        saveLibrary();
+        if (libSearchInput.value) renderLibSearch();
+        if (lang !== activeLang) switchLibrary(lang, true);
+        openLibrarySong(song);
+        if (!isReadOnlyOffline()) showToast("✅ השיר נוסף לספרייה");
+    };
+    if (newSongFolderId !== "root") { finish(activeLang, newSongFolderId); return; }
+    const lang = songLang(song);
+    if (!libs[lang].children.some(c => c.type === "folder")) { finish(lang, "root"); return; }
+    // חלון העריכה נשאר פתוח מתחת, כדי שביטול הבחירה לא ימחק את מה שנכתב
+    openFolderPicker("לאיזו תיקייה לשמור?", libs[lang],
+        { rootLabel: "📚 " + (lang === "he" ? "הספרייה העברית" : "הספרייה האנגלית") + " (בלי תיקייה)" },
+        folder => finish(lang, folder.id));
+}
+
 function editSong(id) {
     const node = findLibNode(id);
     if (!node) return;
-    stopAutoScroll();
-    closeMobileDrawer();
     editingId = id;
-    editTitleInput.value = node.title || "";
-    editContentInput.value = node.content || "";
-    editModal.classList.remove("hidden");
+    newSongFolderId = null;
+    openEditor("עריכת שיר", "הטקסט המקורי (לפני שינוי טון). שורת אקורדים = שורה שיש בה רק אקורדים.",
+        node.title || "", node.content || "");
 }
 document.getElementById("editSongBtn").addEventListener("click", () => { if (currentLibNodeId) editSong(currentLibNodeId); });
-document.getElementById("editCancelBtn").addEventListener("click", () => editModal.classList.add("hidden"));
+document.getElementById("editCancelBtn").addEventListener("click", () => { setDraft(null); editModal.classList.add("hidden"); });
 document.getElementById("editSaveBtn").addEventListener("click", () => {
+    if (newSongFolderId !== null) { saveNewSong(); return; }
     const node = editingId && findLibNode(editingId);
     editModal.classList.add("hidden");
+    setDraft(null);
     if (!node) return;
     node.title = editTitleInput.value.trim() || node.title;
-    node.content = editContentInput.value.replace(/\s+$/, "");
+    node.content = editorContent().replace(/\s+$/, "");
     saveLibrary();
     if (!isReadOnlyOffline()) showToast("✅ השיר נשמר");
     // השיר פתוח עכשיו: מציגים את הגרסה הערוכה (ושומרים על הטון שנבחר)
@@ -1789,8 +2059,8 @@ function maybeRemindBackup() {
     if (navigator.onLine === false || isReadOnlyOffline()) return; // הקובץ נבנה בשרת, צריך אינטרנט
     const data = window.getLibrariesForCloud();
     if (!(countSongs(data.he) + countSongs(data.en))) return;
-    // חלון אחר פתוח (עריכה, בחירת תיקייה...) -> מנסים שוב בעוד דקה
-    if (document.querySelector(".modal-overlay:not(.hidden)")) { setTimeout(maybeRemindBackup, 60000); return; }
+    // חלון אחר פתוח (עריכה, בחירת תיקייה...), או שעוד לא נגעו באפליקציה ("חזור" לא היה סוגר את החלון) -> שוב בעוד דקה
+    if ((navigator.userActivation && !navigator.userActivation.hasBeenActive) || document.querySelector(".modal-overlay:not(.hidden)")) { setTimeout(maybeRemindBackup, 60000); return; }
     lsSet("backupRemindedAt", now);
     document.getElementById("backupRemindText").innerText = (last
         ? "הגיבוי האחרון לקובץ היה ב-" + new Date(last).toLocaleDateString("he-IL") + "."
@@ -1895,3 +2165,55 @@ displayCurrentSong = function() {
         closeMobileDrawer();
     }
 };
+
+// ===== כפתור "חזור" של הטלפון =====
+// כל דבר שפתוח (שיר, מגירה, חלון, תפריט) הוא "שכבה", ולכל שכבה פתוחה יש רשומה אחת בהיסטוריה של הדפדפן.
+// "חזור" מוריד רשומה -> סוגרים את השכבה העליונה. כשאין כלום פתוח "חזור" יוצא מהאפליקציה כרגיל.
+// הסדר ברשימה: מלמטה למעלה
+const isPhoneLayout = () => window.innerWidth <= 768;
+const drawerOpen = () => isPhoneLayout() && sidebarArea.classList.contains("open");
+const boxLayer = (el, close) => ({ el, isOpen: () => !el.classList.contains("hidden"), close: close || (() => el.classList.add("hidden")) });
+const NAV_LAYERS = [
+    { isOpen: () => !homeShown, close: goHome },
+    { el: sidebarArea, isOpen: drawerOpen, close: closeMobileDrawer },
+    { isOpen: () => sortMode && (!isPhoneLayout() || drawerOpen()), close: () => setSortMode(false) },
+    boxLayer(accountPanel), boxLayer(offlineModal), boxLayer(colorModal), boxLayer(capoModal),
+    boxLayer(exportModal), boxLayer(backupRemindModal),
+    boxLayer(editModal), // הטקסט נשאר כטיוטה
+    boxLayer(moveModal), boxLayer(contextMenu)
+];
+let navTimer = null, navGoing = null;
+function navDepth() { return (history.state && history.state.shironDepth) || 0; }
+function navOpenLayers() { return NAV_LAYERS.filter(l => l.isOpen()); }
+
+// מרוכז בסוף הפעולה (סגירת מגירה + פתיחת שיר = שינוי אחד)
+function scheduleNavSync() {
+    clearTimeout(navTimer);
+    navTimer = setTimeout(syncNav, 0);
+}
+function syncNav() {
+    if (navGoing) return; // ממתינים לסיום החזרה הקודמת, ואז מסנכרנים שוב
+    const want = navOpenLayers().length, have = navDepth();
+    for (let i = have + 1; i <= want; i++) history.pushState({ shironDepth: i }, "");
+    if (want < have) { // נסגר מכפתור באפליקציה: מורידים גם את הרשומה
+        navGoing = setTimeout(() => { // הדפדפן לא זז (אין לאן): מתקנים את הרשומה הנוכחית
+            navGoing = null;
+            history.replaceState({ shironDepth: navOpenLayers().length }, "");
+        }, 1500);
+        history.go(want - have);
+    }
+}
+window.addEventListener("popstate", () => {
+    if (navGoing) {
+        clearTimeout(navGoing);
+        navGoing = null;
+    } else {
+        const open = navOpenLayers();
+        while (open.length > navDepth()) open.pop().close();
+    }
+    scheduleNavSync();
+});
+window.addEventListener("resize", scheduleNavSync); // סיבוב הטלפון: המגירה הופכת לסרגל קבוע ולהפך
+const navObserver = new MutationObserver(scheduleNavSync);
+NAV_LAYERS.forEach(l => { if (l.el) navObserver.observe(l.el, { attributes: true, attributeFilter: ["class"] }); });
+scheduleNavSync();
